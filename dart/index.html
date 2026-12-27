@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Dartzähler</title>
-<meta name="claude:search" content="Dart scoreboard that counts by itself using the phone camera. Players enter their names, line up a grid on the dartboard, and each dart that lands is recognised and subtracted from 301 or 501 down to zero. Big score for the player whose turn it is, on a bottle-green page with a live view of the board. German interface; also works as a manual darts score counter.">
+<meta name="claude:search" content="Dart scoreboard that counts by itself using the phone camera. Players enter their names, point the phone at the dartboard, which is found automatically, and each dart that lands is recognised and subtracted from 301 or 501 down to zero. Big score for the player whose turn it is, on a bottle-green page with a live view of the board. German interface; also works as a manual darts score counter.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
 <style>
@@ -34,7 +34,7 @@ section{margin-bottom:22px}
 #names{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
 .err{background:var(--panel);color:var(--ink);padding:12px 14px;border-radius:8px;margin-bottom:12px}
 .muted{color:var(--onsoft)}
-#cal canvas{display:block;margin:0 auto 12px;border-radius:8px;touch-action:none;background:#000}
+#cal canvas{display:block;margin:0 auto 12px;border-radius:8px;background:#000}
 #video{position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none}
 #game{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .now{background:var(--panel);color:var(--ink);border-radius:12px;padding:12px 16px 14px}
@@ -48,6 +48,8 @@ section{margin-bottom:22px}
 .chips button small{display:block;font:500 13px Barlow,sans-serif;color:var(--soft)}
 .chips button.chk{box-shadow:inset 0 0 0 3px var(--red)}
 .chips button.chk small{color:var(--red)}
+#found{background:var(--deep);border-radius:8px;padding:12px 14px;margin-bottom:12px;font-weight:600;font-size:18px}
+#found.ok{background:var(--panel);color:var(--ink)}
 #status{display:flex;align-items:center;gap:10px;background:var(--deep);border-radius:8px;padding:8px 8px 8px 14px;font-weight:600;min-height:60px}
 #status span{flex:1}
 #status button{background:var(--line);font-size:18px;min-height:44px}
@@ -83,16 +85,16 @@ dialog::backdrop{background:#021a12cc}
 </div>
 
 <div id="cal" hidden>
-  <h2>Scheibe ausrichten</h2>
-  <div id="camoff"><p>Stell das Handy fest hin, sodass die ganze Scheibe im Bild ist: etwa einen Meter weg, am besten schräg von oben oder deutlich von der Seite, aber nicht in der Flugbahn. Es darf danach nicht mehr wackeln.</p>
+  <h2>Kamera einrichten</h2>
+  <div id="camoff"><p>Stell das Handy fest hin, sodass die ganze Scheibe im Bild ist: etwa einen Meter weg, am besten schräg von oben oder deutlich von der Seite, aber nicht in der Flugbahn. Zieht alle Pfeile raus. Den Rest macht die Kamera selbst.</p>
     <div class="err" id="camerr" hidden></div>
     <button class="go" id="opencam">Kamera starten</button></div>
   <div id="camon" hidden>
-    <p>Zieh die vier Punkte auf den <b>äußeren Rand des Doppelrings</b>, jeweils in die Mitte von 20, 6, 3 und 11. Fertig, wenn das Raster genau auf den Drähten liegt.</p>
+    <div id="found"><span id="fstat" role="status">Ich suche die Scheibe</span></div>
     <canvas id="calc"></canvas>
-    <p id="tilt" class="err" hidden>Das Handy schaut zu gerade auf die Scheibe. Stell es weiter seitlich, höher oder tiefer, sonst verdecken die Flights die Spitzen.</p>
-    <button class="go" id="calok">Passt, Scheibe ist leer</button></div>
-  <div class="row" style="margin-top:8px"><button id="calback">Zurück</button></div>
+    <p id="tilt" class="err" hidden></p>
+    <button class="go" id="calok" hidden>Sofort starten</button></div>
+  <div class="row" style="margin-top:8px"><button id="calback">Zurück</button><button id="hand" hidden>Von Hand anpassen</button></div>
 </div>
 
 <div id="game" hidden>
@@ -253,6 +255,128 @@ function grid(g,H,w){
   g.beginPath();for(let i=0;i<20;i++){const a=(i*18+9)*Math.PI/180;g.moveTo(...ap(H,15.9*Math.sin(a),-15.9*Math.cos(a)));g.lineTo(...ap(H,170*Math.sin(a),-170*Math.cos(a)))}g.stroke();
 }
 
+/* ---------- Scheibe automatisch finden ----------
+   1. rote und grüne Ringe suchen, 2. Ellipse durch den äußeren Rand legen, 3. Mitte und Drehung durchprobieren,
+   4. alle acht Freiheitsgrade fein nachstellen, bis das Farbmuster der Scheibe am besten passt. */
+const mul=(A,B)=>{const o=[];for(let i=0;i<3;i++)for(let j=0;j<3;j++)o.push(A[i*3]*B[j]+A[i*3+1]*B[3+j]+A[i*3+2]*B[6+j]);return o};
+const rot=a=>[Math.cos(a),-Math.sin(a),0,Math.sin(a),Math.cos(a),0,0,0,1];
+const patt=(rad,degs)=>{             // Messpunkte: [x,y, Rot/Grün-Soll, Hell/Dunkel-Soll (oder null)]
+  const o=[];
+  for(let i=0;i<20;i++)for(const g of degs){const a=(i*18+g)*Math.PI/180,sn=Math.sin(a),cs=-Math.cos(a);
+    for(const q of rad){const ring=(q>99&&q<107)||(q>162&&q<170);o.push([q*sn,q*cs,ring?(i%2?-1:1):0,ring||q>170?null:i%2])}}
+  for(let i=0;i<8;i++){const a=i*Math.PI/4;o.push([3.5*Math.sin(a),3.5*Math.cos(a),1,null],[11.5*Math.sin(a),11.5*Math.cos(a),-1,null])}
+  return o;
+};
+const COARSE=patt([30,50,75,90,103,115,135,152,166,178],[-6,0,6]),FINE=patt([25,45,70,97,100.6,105.4,109,125,145,160,163.6,168.4,172.5],[-7.6,-4,0,4,7.6]);
+const dcan=document.createElement('canvas'),dg=dcan.getContext('2d',{willReadFrequently:true});
+function grabMaps(src,x,y,w,h,k){    // Bildausschnitt verkleinert holen, in Farbton (rot +, grün -) und Helligkeit zerlegen
+  const W=Math.round(w*k),Hh=Math.round(h*k);dcan.width=W;dcan.height=Hh;dg.drawImage(src,x,y,w,h,0,0,W,Hh);
+  const d=dg.getImageData(0,0,W,Hh).data,C=new Float32Array(W*Hh),L=new Float32Array(W*Hh);
+  for(let i=0,j=0;j<C.length;i+=4,j++){const R=d[i],G=d[i+1],B=d[i+2];C[j]=(R-G)/(Math.max(R,G,B)+25);L[j]=(R+G+B)/3}
+  return{W,H:Hh,C,L,d};
+}
+function fit(I,H,T){                 // Übereinstimmung Bild/Scheibe, 1 = perfekt
+  let n=0,a=0,b=0,aa=0,bb=0,ab=0,m=0,c=0,e=0,cc=0,ee=0,ce=0;
+  for(const[x,y,q,l]of T){
+    const w=H[6]*x+H[7]*y+H[8],u=(H[0]*x+H[1]*y+H[2])/w,v=(H[3]*x+H[4]*y+H[5])/w;
+    if(!(w>0)||!(u>=0&&v>=0&&u<I.W-1&&v<I.H-1))continue;
+    const i=(v|0)*I.W+(u|0),f=u-(u|0),g=v-(v|0),k0=(1-f)*(1-g),k1=f*(1-g),k2=(1-f)*g,k3=f*g;
+    const z=I.C[i]*k0+I.C[i+1]*k1+I.C[i+I.W]*k2+I.C[i+I.W+1]*k3;
+    n++;a+=q;b+=z;aa+=q*q;bb+=z*z;ab+=q*z;
+    if(l!==null){const t=I.L[i]*k0+I.L[i+1]*k1+I.L[i+I.W]*k2+I.L[i+I.W+1]*k3;m++;c+=l;e+=t;cc+=l*l;ee+=t*t;ce+=l*t}
+  }
+  if(n<T.length*.93)return-1;
+  const r=(n,a,b,aa,bb,ab)=>(ab-a*b/n)/Math.sqrt(Math.max(1e-9,(aa-a*a/n)*(bb-b*b/n)));
+  return.5*r(n,a,b,aa,bb,ab)+.5*r(m,c,e,cc,ee,ce);
+}
+const nudge=(H,j,d)=>{const u=170,D=[1,0,0,0,1,0,0,0,1];
+  [()=>D[2]=d*u,()=>D[5]=d*u,()=>D[0]=D[4]=1+d,()=>{D[1]=-d;D[3]=d},()=>{D[0]=1+d;D[4]=1-d},()=>D[1]=D[3]=d,()=>D[6]=d/u,()=>D[7]=d/u][j]();return mul(H,D)};
+function refine(I,H,T,from,to){
+  let b=fit(I,H,T);const st=Array(8).fill(from);
+  for(let it=0;it<70&&Math.max(...st)>to;it++)for(let j=0;j<8;j++){
+    let hit=false;for(const sg of[1,-1]){const h=nudge(H,j,sg*st[j]),v=fit(I,h,T);if(v>b){b=v;H=h;hit=true;st[j]*=sg;break}}
+    st[j]=Math.abs(st[j])*(hit?1.25:.5)}
+  return{H,s:b};
+}
+function ellipse(P){                 // Kegelschnitt durch Randpunkte, Ausreißer fliegen raus
+  let mx=0,my=0;for(const p of P){mx+=p[0];my+=p[1]}mx/=P.length;my/=P.length;let sc=0;for(const p of P)sc+=Math.hypot(p[0]-mx,p[1]-my);sc/=P.length;
+  let Q=P.map(p=>[(p[0]-mx)/sc,(p[1]-my)/sc]),c;
+  for(let it=0;it<4;it++){
+    const A=[...Array(5)].map(()=>Array(6).fill(0));
+    for(const[x,y]of Q){const f=[x*x,x*y,y*y,x,y,1];for(let i=0;i<5;i++)for(let j=0;j<6;j++)A[i][j]+=f[i]*f[j]}
+    for(let i=0;i<5;i++){let p=i;for(let r=i;r<5;r++)if(Math.abs(A[r][i])>Math.abs(A[p][i]))p=r;[A[i],A[p]]=[A[p],A[i]];if(Math.abs(A[i][i])<1e-9)return null;
+      for(let r=0;r<5;r++)if(r!==i){const f=A[r][i]/A[i][i];for(let k=i;k<6;k++)A[r][k]-=f*A[i][k]}}
+    c=A.map((r,i)=>r[5]/r[i]);
+    const e=Q.map(([x,y])=>Math.abs(c[0]*x*x+c[1]*x*y+c[2]*y*y+c[3]*x+c[4]*y-1)),t=Math.max(.04,2.2*[...e].sort((a,b)=>a-b)[e.length>>1]),N=Q.filter((_,i)=>e[i]<t);
+    if(N.length===Q.length||N.length<12)break;Q=N;
+  }
+  const[a,b,d,e,f]=c,D=4*a*d-b*b;if(D<=0)return null;
+  const x=(b*f-2*d*e)/D,y=(b*e-2*a*f)/D,F=1+a*x*x+b*x*y+d*y*y,t=.5*Math.atan2(b,a-d),h=Math.hypot((a-d)/2,b/2),l1=(a+d)/2+h,l2=(a+d)/2-h;
+  if(F/l1<=0||F/l2<=0)return null;
+  return{x:x*sc+mx,y:y*sc+my,a:Math.sqrt(F/l1)*sc,b:Math.sqrt(F/l2)*sc,t};
+}
+function hull(P){
+  P.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const half=Q=>{const o=[];for(const p of Q){while(o.length>1&&cr(o.at(-2),o.at(-1),p)<=0)o.pop();o.push(p)}o.pop();return o};
+  return half(P).concat(half([...P].reverse()));
+}
+function ringEllipses(I,red,green){  // farbige Flecken zusammenfassen und je eine Ellipse durch ihren Außenrand legen
+  const{W,H,C,d}=I,Q=2,w=W>>1,h=H>>1,M=new Uint8Array(w*h),out=[];
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let n=0;for(const k of[0,1,W,W+1]){const j=y*Q*W+x*Q+k,i=j*4,c=C[j];if(c>red&&d[i]-d[i+2]>20||c<-green&&d[i+1]>=d[i+2]*.95)n++}if(n>1)M[y*w+x]=1}
+  I.M=M;I.mw=w;I.mh=h;
+  for(const R of[1,2,5]){
+    const lab=new Int32Array(w*h);let id=0;
+    for(let s=0;s<w*h;s++)if(M[s]&&!lab[s]){
+      const st=[s],px=[];lab[s]=++id;
+      while(st.length){const q=st.pop(),x=q%w,y=q/w|0;px.push([x,y]);
+        for(let dy=-R;dy<=R;dy++)for(let dx=-R;dx<=R;dx++){const X=x+dx,Y=y+dy;if(X>=0&&Y>=0&&X<w&&Y<h){const j=Y*w+X;if(M[j]&&!lab[j]){lab[j]=id;st.push(j)}}}}
+      if(px.length<60)continue;
+      const hu=hull(px.slice()),D=[];
+      for(let i=0;i<hu.length;i++){const a=hu[i],b=hu[(i+1)%hu.length],l=Math.hypot(b[0]-a[0],b[1]-a[1]);for(let t=0;t<Math.min(l,6);t+=2)D.push([a[0]+(b[0]-a[0])*t/(l||1),a[1]+(b[1]-a[1])*t/(l||1)])}
+      if(D.length<12)continue;
+      const e=ellipse(D);if(!e||e.b/e.a<.3||e.b>e.a*1.01&&e.a/e.b<.3||Math.min(e.a,e.b)<18||Math.max(e.a,e.b)>w)continue;
+      const g={x:e.x*Q+1,y:e.y*Q+1,a:(e.a+.5)*Q,b:(e.b+.5)*Q,t:e.t};
+      if(!out.some(o=>Math.hypot(o.x-g.x,o.y-g.y)<3&&Math.abs(o.a-g.a)<3&&Math.abs(o.b-g.b)<3))out.push(g);
+    }
+  }
+  return out.sort((p,q)=>q.a*q.b-p.a*p.b).slice(0,8);
+}
+function upright(H){                 // das Muster wiederholt sich alle 36 Grad: die 20 ist die, die nach oben zeigt
+  let b=null,bv=-9;const c=ap(H,0,0);
+  for(let k=0;k<10;k++){const h=mul(H,rot(k*Math.PI/5)),p=ap(h,0,-170),v=(c[1]-p[1])/Math.hypot(p[0]-c[0],p[1]-c[1]);if(v>bv){bv=v;b=h}}
+  return b;
+}
+function polish(src,H,vw,vh,T0){     // Feinabgleich in höherer Auflösung rund um die Scheibe
+  let a=1e9,b=1e9,c=-1e9,d=-1e9;for(let i=0;i<16;i++){const[x,y]=ap(H,185*Math.sin(i*Math.PI/8),185*Math.cos(i*Math.PI/8));a=Math.min(a,x);b=Math.min(b,y);c=Math.max(c,x);d=Math.max(d,y)}
+  a=Math.max(0,Math.floor(a));b=Math.max(0,Math.floor(b));c=Math.min(vw,Math.ceil(c));d=Math.min(vh,Math.ceil(d));if(!(c-a>40&&d-b>40))return{H,s:-1};
+  const k=Math.min(1,680/Math.max(c-a,d-b)),I=grabMaps(src,a,b,c-a,d-b,k),A=[k,0,-a*k,0,k,-b*k,0,0,1];
+  let R={H:mul(A,H)};if(T0)R=refine(I,R.H,COARSE,.02,.003);R=refine(I,R.H,FINE,.006,.0002);
+  return{H:mul(inv(A),R.H),s:R.s};
+}
+function findBoard(src,vw,vh){
+  const k=Math.min(1,800/Math.max(vw,vh)),I=grabMaps(src,0,0,vw,vh,k);let best={s:-1};
+  for(const[red,green]of[[.32,.16],[.2,.08],[.42,.26]]){
+    for(const e of ringEllipses(I,red,green))for(const R0 of[170,107]){
+      const A=[e.a*Math.cos(e.t),-e.b*Math.sin(e.t),e.x,e.a*Math.sin(e.t),e.b*Math.cos(e.t),e.y,0,0,1],Z=[1/R0,0,0,0,1/R0,0,0,0,1],cs=[];
+      for(let u=-.24;u<.25;u+=.04)for(let v=-.24;v<.25;v+=.04){   // wahre Mitte liegt perspektivisch neben der Ellipsenmitte
+        const be=Math.hypot(u,v);if(be>.25)continue;const g=1/Math.sqrt(1-be*be),nx=be?u/be:0,ny=be?v/be:0,q=g-1;
+        const h=mul(mul(A,[1+q*nx*nx,q*nx*ny,g*u,q*nx*ny,1+q*ny*ny,g*v,g*u,g*v,g]),Z);let s=0;
+        for(const[r,w]of[[166,1],[103,1],[135,-1],[60,-1],[183,-.5]])for(let i=0;i<30;i++){const p=ap(h,r*Math.sin(i*Math.PI/15),r*Math.cos(i*Math.PI/15)),X=p[0]>>1,Y=p[1]>>1;if(X>=0&&Y>=0&&X<I.mw&&Y<I.mh&&I.M[Y*I.mw+X])s+=w}
+        cs.push([s,h])}
+      cs.sort((a,b)=>b[0]-a[0]);if(cs[0][0]<14)continue;
+      let c=null,cv=-1;
+      for(const[,h]of cs.slice(0,6))for(let a=0;a<36;a+=2){const g=mul(h,rot(a*Math.PI/180)),v=fit(I,g,COARSE);if(v>cv){cv=v;c=g}}
+      if(cv<.25)continue;
+      const f=refine(I,c,COARSE,.03,.002);if(f.s>best.s)best=f;
+    }
+    if(best.s>.7)break;
+  }
+  if(best.s<.4)return null;
+  const A=[1/k,0,0,0,1/k,0,0,0,1],f=polish(src,upright(mul(A,best.H)),vw,vh,true);
+  return f.s>FOUND?f:null;
+}
+const FOUND=.62;
+
 /* ---------- Kamera ---------- */
 const video=$('video'),cam={on:false,stream:null};
 async function openCam(){
@@ -272,13 +396,48 @@ async function openCam(){
 }
 function stopCam(){cam.stream?.getTracks().forEach(t=>t.stop());cam.stream=null;cam.on=false;cam.ready=false}
 let cal=load('cal',null);            // {w,h,p:[[x,y]*4]} relativ zur Bildgröße
+const calH=()=>homography(cal.p.map(([x,y])=>[x*cal.w,y*cal.h]));
+const setCal=H=>{const w=video.videoWidth,h=video.videoHeight;cal={w,h,p:ANCH.map(([x,y])=>{const q=ap(H,x,y);return[q[0]/w,q[1]/h]})}};
+const shift=(A,B)=>Math.max(...ANCH.map(([x,y])=>{const p=ap(A,x,y),q=ap(B,x,y);return Math.hypot(p[0]-q[0],p[1]-q[1])}))/(Math.hypot(...[0,1].map(i=>ap(A,0,170)[i]-ap(A,0,-170)[i]))/340);   // Verschiebung in mm
+const auto={H:null,manual:false,since:0,start:0,busy:false,miss:0};
+function resetAuto(){Object.assign(auto,{H:null,manual:false,since:0,start:Date.now(),miss:0})}
+function advice(H,vw,vh){            // was stört, solange die Scheibe zwar gefunden, der Blick aber ungünstig ist?
+  const P=pose(H,vw/2,vh/2,.8*Math.max(vw,vh)),l=Math.hypot(...P.t),c=Math.abs(P.n.reduce((s,v,i)=>s+v*P.t[i]/l,0));
+  const size=Math.hypot(...[0,1].map(i=>ap(H,0,170)[i]-ap(H,0,-170)[i]));
+  if(size<.25*Math.min(vw,vh)||size<190)return'Stell das Handy näher an die Scheibe.';
+  if(c>.93)return'Das Handy schaut zu gerade auf die Scheibe. Stell es weiter seitlich, höher oder tiefer, sonst verdecken die Flights die Spitzen.';
+  return'';
+}
+function autoStep(){                 // läuft beim Einrichten: suchen, festhalten, nach drei ruhigen Sekunden starten
+  if(screen!=='cal'||!cam.on||auto.manual||auto.busy||video.readyState<2)return;
+  auto.busy=true;
+  try{
+    const vw=video.videoWidth,vh=video.videoHeight,old=auto.H;let f=null;
+    if(old){f=polish(video,old,vw,vh,true);if(f.s<FOUND||shift(old,f.H)>25)f=null}
+    if(!f)f=findBoard(video,vw,vh);
+    const now=Date.now();
+    if(!f){if(++auto.miss>1||!old){auto.H=null;auto.since=0}}
+    else{auto.miss=0;if(!old||shift(old,f.H)>2)auto.since=now;auto.H=f.H;setCal(f.H)}
+    const tip=auto.H?advice(auto.H,vw,vh):'',ok=!!auto.H;let txt;
+    if(!ok)txt=now-auto.start>9000?'Ich finde die Scheibe noch nicht. Die ganze Scheibe muss im Bild sein, mit gutem Licht.':'Ich suche die Scheibe';
+    else if(tip)txt='Scheibe erkannt';
+    else{const left=Math.ceil((3500-(now-auto.since))/1000);txt=left>0?'Scheibe erkannt. Nicht mehr bewegen, Start in '+left:'Los geht es'}
+    $('fstat').textContent=txt;$('found').className=ok?'ok':'';
+    $('tilt').textContent=tip;$('tilt').hidden=!tip;$('calok').hidden=!ok;$('calok').textContent=tip?'Trotzdem starten':'Sofort starten';
+    $('hand').hidden=ok&&!tip||now-auto.start<9000;
+    if(ok&&!tip&&now-auto.since>=3500)goPlay();
+  }finally{auto.busy=false}
+}
+setInterval(autoStep,450);
+function goPlay(){save('cal',cal);if(armCam()){say('Scheibe erkannt. '+G.names[state().turn.p]+' ist dran.');show('game')}}
 function ensureCal(){
   const w=video.videoWidth,h=video.videoHeight;
   if(cal&&cal.w/cal.h===w/h)return;
   const r=.36*Math.min(w,h);cal={w,h,p:[[.5,.5-r/h],[.5+r/w,.5],[.5,.5+r/h],[.5-r/w,.5]]};
 }
 function drawCalUI(){
-  $('camoff').hidden=cam.on;$('camon').hidden=!cam.on;if(cam.on){ensureCal();requestAnimationFrame(calFrame)}
+  $('camoff').hidden=cam.on;$('camon').hidden=!cam.on;$('hand').hidden=true;$('calok').hidden=true;$('tilt').hidden=true;$('found').className='';$('fstat').textContent='Ich suche die Scheibe';
+  resetAuto();if(cam.on){ensureCal();requestAnimationFrame(calFrame)}
 }
 const calc=$('calc');let drag=null;
 function calFrame(){
@@ -289,11 +448,12 @@ function calFrame(){
   if(calc.width!==Math.round(W*dpr)||calc.height!==Math.round(Hh*dpr)){calc.width=Math.round(W*dpr);calc.height=Math.round(Hh*dpr);calc.style.width=W+'px';calc.style.height=Hh+'px'}
   const g=calc.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.drawImage(video,0,0,W,Hh);
   const pts=cal.p.map(([x,y])=>[x*W,y*Hh]),H=homography(pts);
-  if(H){grid(g,H,1);const P=pose(H,W/2,Hh/2,.8*Math.max(W,Hh)),l=Math.hypot(...P.t);$('tilt').hidden=Math.abs(P.n.reduce((s,v,i)=>s+v*P.t[i]/l,0))<.93}
+  const live=auto.manual||auto.H;if(H&&live)grid(g,H,1.5);
   g.font='600 17px Barlow,sans-serif';g.textAlign='center';g.textBaseline='middle';
   const dot=(x,y,t)=>{g.beginPath();g.arc(x,y,11,0,7);g.strokeStyle='#fff';g.lineWidth=3;g.stroke();g.beginPath();g.arc(x,y,2,0,7);g.fillStyle='#fff';g.fill();
     const c=ap(H||[1,0,0,0,1,0,0,0,1],0,0),l=Math.hypot(x-c[0],y-c[1])||1,tx=x+(x-c[0])/l*28,ty=y+(y-c[1])/l*28;g.lineWidth=4;g.strokeStyle='#000';g.strokeText(t,tx,ty);g.fillText(t,tx,ty)};
-  pts.forEach((p,i)=>dot(...p,ANCH[i][2]));
+  if(auto.manual)pts.forEach((p,i)=>dot(...p,ANCH[i][2]));
+  else if(auto.H&&H)[20,6,3,11].forEach((n,i)=>{const p=ap(H,ANCH[i][0]*1.17,ANCH[i][1]*1.17);g.lineWidth=5;g.strokeStyle='#000';g.fillStyle='#ffe94d';g.strokeText(n,...p);g.fillText(n,...p)});
   if(drag){                          // Lupe in der gegenüberliegenden Ecke
     const[x,y]=pts[drag.i],R=62,Z=4,lx=x<W/2?W-R-8:R+8,ly=y<Hh/2?Hh-R-8:R+8;
     g.save();g.beginPath();g.arc(lx,ly,R,0,7);g.clip();g.translate(lx,ly);g.scale(Z,Z);g.translate(-x,-y);g.drawImage(video,0,0,W,Hh);if(H)grid(g,H,.5);g.restore();
@@ -302,15 +462,16 @@ function calFrame(){
   requestAnimationFrame(calFrame);
 }
 const pos=e=>{const r=calc.getBoundingClientRect();return[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height,r]};
-calc.onpointerdown=e=>{const[x,y,r]=pos(e);let b=0,bd=1e9;cal.p.forEach((p,i)=>{const d=Math.hypot((p[0]-x)*r.width,(p[1]-y)*r.height);if(d<bd){bd=d;b=i}});
+calc.onpointerdown=e=>{if(!auto.manual)return;const[x,y,r]=pos(e);let b=0,bd=1e9;cal.p.forEach((p,i)=>{const d=Math.hypot((p[0]-x)*r.width,(p[1]-y)*r.height);if(d<bd){bd=d;b=i}});
   drag={i:b,dx:cal.p[b][0]-x,dy:cal.p[b][1]-y};calc.setPointerCapture(e.pointerId)};
+calc.addEventListener('touchmove',e=>{if(drag)e.preventDefault()},{passive:false});
 calc.onpointermove=e=>{if(!drag)return;const[x,y]=pos(e);cal.p[drag.i]=[Math.min(1,Math.max(0,x+drag.dx)),Math.min(1,Math.max(0,y+drag.dy))]};
-calc.onpointerup=calc.onpointercancel=()=>{drag=null;save('cal',cal)};
+calc.onpointerup=calc.onpointercancel=()=>{if(!drag)return;drag=null;save('cal',cal)};
 
 /* ---------- Pfeilerkennung ---------- */
 const S=640,PX=S*S,work=document.createElement('canvas');work.width=work.height=S;
 const wg=work.getContext('2d',{willReadFrequently:true}),vg=$('view').getContext('2d');
-const det={wait:false,reref:false,rempty:false,onBoard:0,hand:false,marks:[],doneAt:0};
+const det={wait:false,reref:false,rempty:false,onBoard:0,hand:false,marks:[],doneAt:0,lost:false};
 let geo=null,prev=null,acc=null,still=0,ref=null,empty=null,oddSince=0;
 function armCam(){                   // Ausschnitt und Lage aus der Ausrichtung berechnen
   const vw=video.videoWidth,vh=video.videoHeight,H=homography(cal.p.map(([x,y])=>[x*vw,y*vh]));if(!H)return false;
@@ -320,7 +481,7 @@ function armCam(){                   // Ausschnitt und Lage aus der Ausrichtung 
   const Hc=[0,1,2].map(i=>k*(H[i]-ox*H[6+i])).concat([3,4,5].map((j,i)=>k*(H[j]-oy*H[6+i])),H.slice(6));
   const o=ap(Hc,0,0),e=ap(Hc,170,0),e2=ap(Hc,0,170);
   geo={ox,oy,size,H:Hc,I:inv(Hc),vw,vh,mm:(Math.hypot(e[0]-o[0],e[1]-o[1])+Math.hypot(e2[0]-o[0],e2[1]-o[1]))/340,proj:(x,y,h)=>{const p=P.proj(x,y,h);return[(p[0]-ox)*k,(p[1]-oy)*k,p[2]*k]}};
-  prev=acc=ref=empty=null;still=0;Object.assign(det,{onBoard:0,hand:false,marks:[],rempty:true,wait:G?state().cur.done:false});cam.ready=true;return true;
+  prev=acc=ref=empty=null;still=0;Object.assign(det,{onBoard:0,hand:false,marks:[],lost:false,rempty:true,wait:G?state().cur.done:false});cam.ready=true;return true;
 }
 const histo=new Int32Array(1024);
 function motion(px){                 // Anteil bewegter Stellen, unempfindlich gegen Rauschen und Belichtung
@@ -349,6 +510,10 @@ function compare(cur,base,th){       // D: wie stark sich jeder Punkt geändert 
     if(best>lo){best=Math.min(best,cap);D[y*S+x]=best;if(best>th){n++;if(x<6||y<6||x>S-7||y>S-7)edge++}}
   }
   return{D,n,edge};
+}
+function solid(D,th){                 // nur satte Flächen zählen (Barrel, Flight), keine dünnen Drahtkanten
+  let c=0;for(let y=0;y<S;y+=4)for(let x=0;x<S;x+=4){let n=0;for(let j=0;j<4;j++)for(let i=0;i<4;i++)if(D[(y+j)*S+x+i]>th)n++;if(n>13)c++}
+  return c;
 }
 function pca(P){
   let mx=0,my=0,a=0,b=0,c=0;for(const p of P){mx+=p[0];my+=p[1]}mx/=P.length;my/=P.length;
@@ -437,7 +602,7 @@ function tick(){
   if(video.videoWidth!==geo.vw||video.videoHeight!==geo.vh){cam.ready=false;show('cal');return}
   wg.fillStyle='#000';wg.fillRect(0,0,S,S);wg.drawImage(video,geo.ox,geo.oy,geo.size,geo.size,0,0,S,S);
   const px=wg.getImageData(0,0,S,S).data,mo=motion(px);drawView();
-  if(mo.f>.06&&ref)det.hand=true;
+  if(mo.f>.035&&ref)det.hand=true;
   if(mo.f>.001){still=0;if(mo.f>.02)msg('Ich warte, bis das Bild ruhig ist');return}
   if(!still)acc=new Uint16Array(PX*3);
   for(let i=0,j=0;i<PX*4;i+=4){acc[j++]+=px[i];acc[j++]+=px[i+1];acc[j++]+=px[i+2]}
@@ -445,25 +610,45 @@ function tick(){
   const cur=new Uint8ClampedArray(PX*3);for(let i=0;i<cur.length;i++)cur[i]=acc[i]/3;still=0;
   analyse(cur,Math.max(26,8*mo.noise+10));
 }
+let hole=null;                      // Stellen, die im alten Ausschnitt nicht zu sehen waren
+function warp(src,M){           // Bild der leeren Scheibe auf die neue Kameralage umrechnen
+  const o=new Uint8ClampedArray(PX*3);hole=new Uint8Array(PX);
+  for(let y=0;y<S;y++)for(let x=0;x<S;x++){const[u,v]=ap(M,x,y);if(u<1||v<1||u>=S-2||v>=S-2){hole[y*S+x]=1;continue}
+    const i=((v|0)*S+(u|0))*3,f=u-(u|0),g=v-(v|0),j=(y*S+x)*3;
+    for(let c=0;c<3;c++)o[j+c]=(src[i+c]*(1-f)+src[i+3+c]*f)*(1-g)+(src[i+S*3+c]*(1-f)+src[i+S*3+3+c]*f)*g}
+  return o;
+}
+function bumped(){                   // Handy verrutscht? Scheibe neu suchen und Raster nachziehen
+  const H=calH(),f0=polish(video,H,geo.vw,geo.vh,true),f=f0.s>FOUND&&shift(H,f0.H)<40?f0:findBoard(video,geo.vw,geo.vh);
+  if(!f||shift(H,f.H)<2.5)return false;
+  setCal(f.H);save('cal',cal);const n=det.onBoard,w=det.wait,old=empty,Ho=geo.H;armCam();
+  if(n){det.onBoard=n;det.wait=w;det.rempty=false;det.reref=true;det.lost=true;empty=warp(old,mul(Ho,inv(geo.H)))}
+  msg('Handy wurde bewegt, Raster neu ausgerichtet');return true;
+}
+let bumpAt=0;
 function analyse(cur,th){
   const s=state();if(s.cur.win)return;
-  if(det.rempty||!empty){empty=ref=cur;det.rempty=det.reref=false;det.onBoard=0;det.hand=false;det.marks=[];
+  if(det.rempty||!empty){empty=ref=cur;det.rempty=det.reref=false;det.onBoard=0;det.hand=false;det.marks=[];det.lost=false;
     if(s.cur.done)nextTurn();det.wait=false;msg('');return}
-  if(det.reref){ref=cur;det.reref=false;return}
-  if(det.onBoard||det.wait){                          // Pfeile gezogen?
+  if(det.reref){ref=cur;det.reref=false;if(hole){for(let i=0;i<PX;i++)if(hole[i])for(let c=0;c<3;c++)empty[i*3+c]=cur[i*3+c];hole=null}return}
+  if(det.onBoard||det.wait){             // Pfeile gezogen?
     const e=compare(cur,empty,th);
-    if(e.n<Math.max(70,45*geo.mm*geo.mm)&&(s.cur.done||det.wait||det.hand)&&Date.now()-det.doneAt>1200){
+    const gone=det.lost?solid(e.D,th)<20*geo.mm*geo.mm:e.n<Math.max(70,45*geo.mm*geo.mm);
+    if(gone&&(s.cur.done||det.wait||det.hand)&&Date.now()-det.doneAt>1200){
       const adv=s.cur.done||(s.turn.d.length>0&&!det.wait);
-      empty=ref=cur;det.onBoard=0;det.hand=false;det.marks=[];det.wait=false;if(adv)nextTurn();msg('');render();return}
-    if(det.wait){msg('');return}
+      empty=ref=cur;det.onBoard=0;det.hand=det.lost=false;det.marks=[];det.wait=false;if(adv)nextTurn();msg('');render();return}
+    if(det.wait){if(e.n>PX*.07&&Date.now()-bumpAt>1500){bumpAt=Date.now();if(bumped())return}msg('');return}
   }
+  if(det.wait){msg('');return}
   const c=compare(cur,ref,th),min=70*geo.mm*geo.mm;
   if(c.n<min*.5){ref=cur;if(!det.onBoard)empty=cur;oddSince=0;msg('');return}
   const odd=m=>{oddSince=oddSince||Date.now();if(Date.now()-oddSince>5000){ref=cur;if(!det.onBoard)empty=cur;oddSince=0}msg(m)};
-  if(c.n>PX*.07||c.edge>25&&c.n>PX*.03){det.hand=true;return odd('Da ist etwas vor der Scheibe')}
+  if(c.n>PX*.07||c.edge>25&&c.n>PX*.03){
+    if(Date.now()-bumpAt>1500){bumpAt=Date.now();if(bumped())return}
+    det.hand=true;return odd('Da ist etwas vor der Scheibe')}
   if(c.n<min)return odd('');
   const P=blob(c.D,th);if(!P||P.length<min*.8)return odd('');
-  if(det.onBoard){                                    // wurde hier ein alter Pfeil weggenommen statt ein neuer geworfen?
+  if(det.onBoard){                         // wurde hier ein alter Pfeil weggenommen statt ein neuer geworfen?
     let same=0;for(const[x,y]of P){const i=(y*S+x)*3;if(Math.max(Math.abs(cur[i]-empty[i]),Math.abs(cur[i+1]-empty[i+1]),Math.abs(cur[i+2]-empty[i+2]))<th)same++}
     if(same>P.length*.6){det.hand=true;ref=cur;return}
   }
@@ -482,7 +667,8 @@ $('withcam').onclick=()=>{begin();say('Los geht es');show('cal')};
 $('nocam').onclick=()=>{stopCam();begin();show('game')};
 $('resume').onclick=()=>show('game');
 $('opencam').onclick=async()=>{$('opencam').disabled=true;await openCam();$('opencam').disabled=false;if(screen==='cal')drawCalUI()};
-$('calok').onclick=()=>{save('cal',cal);if(armCam())show('game')};
+$('calok').onclick=goPlay;
+$('hand').onclick=()=>{auto.manual=true;$('hand').hidden=true;$('tilt').hidden=true;$('calok').hidden=false;$('calok').textContent='Passt, Scheibe ist leer';$('found').className='';$('fstat').textContent='Zieh die vier Punkte auf den äußeren Rand des Doppelrings, in die Mitte von 20, 6, 3 und 11.'};
 $('calback').onclick=()=>show(G&&G.turns.some(t=>t.d.length)?'game':'setup');
 $('miss').onclick=()=>addDart({n:0,m:1});
 $('undo').onclick=()=>{let t=G.turns.at(-1);if(!t.d.length&&G.turns.length>1){G.turns.pop();t=G.turns.at(-1)}t.d.pop();save('game',G);det.wait=state().cur.done;det.reref=true;lastMsg='';render()};
