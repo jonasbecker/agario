@@ -492,6 +492,7 @@ function motion(px){                 // Anteil bewegter Stellen, unempfindlich g
   let c=0,m=0;while((c+=histo[m])<cur.length/2)m++;m-=512;
   histo.fill(0);for(i=0;i<cur.length;i++)histo[Math.round(Math.abs(cur[i]-p[i]-m))]++;
   c=0;let noise=0;while((c+=histo[noise])<cur.length/2)noise++;
+  if(noise>14)return{f:1,noise:0};   // so viel rauscht keine Kamera: das ganze Bild hat gewechselt
   const th=Math.max(12,6*noise+6);c=0;for(i=0;i<cur.length;i++)if(Math.abs(cur[i]-p[i]-m)>th)c++;
   return{f:c/cur.length,noise};
 }
@@ -608,7 +609,7 @@ function tick(){
   for(let i=0,j=0;i<PX*4;i+=4){acc[j++]+=px[i];acc[j++]+=px[i+1];acc[j++]+=px[i+2]}
   if(++still<3)return;
   const cur=new Uint8ClampedArray(PX*3);for(let i=0;i<cur.length;i++)cur[i]=acc[i]/3;still=0;
-  analyse(cur,Math.max(26,8*mo.noise+10));
+  analyse(cur,Math.min(70,Math.max(26,8*mo.noise+10)));
 }
 let hole=null;                      // Stellen, die im alten Ausschnitt nicht zu sehen waren
 function warp(src,M){           // Bild der leeren Scheibe auf die neue Kameralage umrechnen
@@ -625,19 +626,20 @@ function bumped(){                   // Handy verrutscht? Scheibe neu suchen und
   if(n){det.onBoard=n;det.wait=w;det.rempty=false;det.reref=true;det.lost=true;empty=warp(old,mul(Ho,inv(geo.H)))}
   msg('Handy wurde bewegt, Raster neu ausgerichtet');return true;
 }
-let bumpAt=0;
+let bumpAt=0,fit0=0;
+const look=()=>polish(video,calH(),geo.vw,geo.vh,false).s,sees=()=>look()>.75*fit0;   // liegt das Raster noch auf einer sichtbaren Scheibe?
 function analyse(cur,th){
   const s=state();if(s.cur.win)return;
-  if(det.rempty||!empty){empty=ref=cur;det.rempty=det.reref=false;det.onBoard=0;det.hand=false;det.marks=[];det.lost=false;
+  if(det.rempty||!empty){fit0=look();empty=ref=cur;det.rempty=det.reref=false;det.onBoard=0;det.hand=false;det.marks=[];det.lost=false;
     if(s.cur.done)nextTurn();det.wait=false;msg('');return}
   if(det.reref){ref=cur;det.reref=false;if(hole){for(let i=0;i<PX;i++)if(hole[i])for(let c=0;c<3;c++)empty[i*3+c]=cur[i*3+c];hole=null}return}
   if(det.onBoard||det.wait){             // Pfeile gezogen?
     const e=compare(cur,empty,th);
     const gone=det.lost?solid(e.D,th)<20*geo.mm*geo.mm:e.n<Math.max(70,45*geo.mm*geo.mm);
-    if(gone&&(s.cur.done||det.wait||det.hand)&&Date.now()-det.doneAt>1200){
+    if(gone&&sees()&&(s.cur.done||det.wait||det.hand)&&Date.now()-det.doneAt>1200){
       const adv=s.cur.done||(s.turn.d.length>0&&!det.wait);
       empty=ref=cur;det.onBoard=0;det.hand=det.lost=false;det.marks=[];det.wait=false;if(adv)nextTurn();msg('');render();return}
-    if(det.wait){if(e.n>PX*.07&&Date.now()-bumpAt>1500){bumpAt=Date.now();if(bumped())return}msg('');return}
+    if(det.wait){if(e.n>PX*.07&&Date.now()-bumpAt>1500){bumpAt=Date.now();if(bumped())return}msg(e.n>PX*.07&&!sees()?'Ich sehe die Scheibe gerade nicht, der Stand bleibt':'');return}
   }
   if(det.wait){msg('');return}
   const c=compare(cur,ref,th),min=70*geo.mm*geo.mm;
@@ -645,7 +647,8 @@ function analyse(cur,th){
   const odd=m=>{oddSince=oddSince||Date.now();if(Date.now()-oddSince>5000){ref=cur;if(!det.onBoard)empty=cur;oddSince=0}msg(m)};
   if(c.n>PX*.07||c.edge>25&&c.n>PX*.03){
     if(Date.now()-bumpAt>1500){bumpAt=Date.now();if(bumped())return}
-    det.hand=true;return odd('Da ist etwas vor der Scheibe')}
+    det.hand=true;if(!sees()){oddSince=0;msg('Ich sehe die Scheibe gerade nicht, der Stand bleibt');return}
+    return odd('Da ist etwas vor der Scheibe')}
   if(c.n<min)return odd('');
   const P=blob(c.D,th);if(!P||P.length<min*.8)return odd('');
   if(det.onBoard){                         // wurde hier ein alter Pfeil weggenommen statt ein neuer geworfen?
